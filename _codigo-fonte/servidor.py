@@ -196,8 +196,8 @@ def mesclar_em(destino):
                 hist[id_] = e
                 novos += 1
                 continue
-            if e.get("enviado") == "Itu":
-                atual["enviado"] = "Itu"
+            if e.get("enviado") == "Físico":
+                atual["enviado"] = "Físico"
             for campo in ("cliente", "status", "codCliente", "vendedor"):
                 if e.get(campo) and not atual.get(campo):
                     atual[campo] = e[campo]
@@ -312,7 +312,8 @@ def ler_json(arq):
 def carregar():
     hist = ler_json(arq_historico())
     for e in hist.values():
-        e.setdefault("enviado", "Site")  # historico de antes da coluna ENVIADO
+        # sem o campo = historico de antes da coluna ENVIADO
+        e["enviado"] = g.normalizar_enviado(e.get("enviado")) or "Site"
     return hist
 
 
@@ -386,11 +387,71 @@ def _completar(destino, origem):
         destino["status"] = origem["status"]
         if "origemStatus" in origem:
             destino["origemStatus"] = origem["origemStatus"]
-    if origem.get("enviado") == "Itu":  # "Site" e o padrao; "Itu" foi marcado de proposito
-        destino["enviado"] = "Itu"
+    if origem.get("enviado") == "Físico":  # "Site" e o padrao; "Físico" foi marcado de proposito
+        destino["enviado"] = "Físico"
     for campo, valor in origem.items():
         if campo not in ("id", "erp", "rastreio", "status", "origemStatus") and valor and not destino.get(campo):
             destino[campo] = valor
+
+
+def juntar_sem_erp(hist):
+    """O mesmo registro com e sem ERP (postagem fisica + DadosEntregues) vira um envio so."""
+    dias = set()
+    for id_, e in list(hist.items()):
+        if e.get("erp") or not RASTREIO_OK.match(e["rastreio"]):
+            continue
+        alvo = next((x for x in hist.values() if x.get("erp") and x["rastreio"] == e["rastreio"]), None)
+        if alvo:
+            del hist[id_]
+            _completar(alvo, e)
+            dias |= {e["data"], alvo["data"]}
+    return dias
+
+
+def importar_postagens(hist, clientes, envios, agora):
+    """Relatorio de postagens: o registro (rastreio) e o que identifica o envio, entao nao repete."""
+    por_codigo = {}
+    for x in hist.values():
+        por_codigo.setdefault(x["rastreio"], []).append(x)
+    novos, completados, dias, ids = 0, 0, set(), []
+    for e in envios:
+        e = dict(e)
+        situacao = e.pop("situacao")
+        status = correios.status_do_evento(situacao) if situacao else ""
+        atuais = por_codigo.get(e["rastreio"])
+        if not atuais:
+            id_ = chave(e)
+            hist[id_] = {**e, "id": id_, "status": status, "ultimoEvento": situacao,
+                         "origemStatus": "relatorio", "importadoEm": agora}
+            por_codigo[e["rastreio"]] = [hist[id_]]
+            novos += 1
+            dias.add(e["data"])
+            ids.append(id_)
+            continue
+        mudou = False
+        for a in atuais:
+            ids.append(a["id"])
+            antes = dict(a)
+            a["enviado"] = "Físico"
+            for campo in ("cep", "servico"):
+                if e[campo] and not a.get(campo):
+                    a[campo] = e[campo]
+            if e["cliente"] and (not a.get("cliente") or eh_codigo(a["cliente"])):
+                a["cliente"] = e["cliente"]
+                if a.get("codCliente"):
+                    dias.update(aprender_cliente(hist, clientes, a["codCliente"], e["cliente"]))
+            # status posto a mao fica; o automatico anda para a frente
+            automatico = a.get("origemStatus")
+            if status and (not a.get("status") or (automatico and not correios.finalizado(a["status"])
+                                                   and (automatico == "relatorio" or correios.finalizado(status)))):
+                if a.get("status") != status or a.get("ultimoEvento") != situacao:
+                    a.update(status=status, ultimoEvento=situacao, origemStatus="relatorio")
+                    a.pop("ultimoEventoEm", None)
+            if a != antes:
+                mudou = True
+                dias.add(a["data"])
+        completados += mudou
+    return novos, completados, dias, ids
 
 
 def juntar_erps_com_zero(hist):
@@ -425,7 +486,7 @@ def juntar_erps_com_zero(hist):
             e["id"] = novo_id
             hist[novo_id] = e
         dias.add(e["data"])
-    return dias
+    return dias | juntar_sem_erp(hist)
 
 
 def arrumar_historico():
@@ -451,12 +512,36 @@ def importar(nome, conteudo):
         dias = juntar_erps_com_zero(hist)
         # o envio e reconhecido pelo ERP: pedido que ja tem rastreio nao ganha outro
         com_rastreio = {x["erp"]: x for x in hist.values() if x["erp"] and RASTREIO_OK.match(x["rastreio"])}
-        for e in validos:
+        ids = []
+        if tipo == "postagem":
+            novos, completados, mudados, ids = importar_postagens(hist, clientes, validos, agora)
+            dias |= mudados
+        for e in validos if tipo != "postagem" else []:
             if tipo == "dados" and e["cliente"]:
                 # o DadosEntregues traz o codigo; troca pelo nome se ja for conhecido
                 e["codCliente"] = e["cliente"]
                 e["cliente"] = clientes.get(e["cliente"], e["cliente"])
             id_ = chave(e)
+            fisico = hist.pop(f"{e['rastreio']}|", None) if e["erp"] else None
+            if fisico:
+                # o registro ja veio do relatorio de postagens: agora ganha o ERP e o vendedor
+                for outro in (hist.pop("ERP-" + e["erp"], None), hist.get(id_)):
+                    if outro:
+                        dias.add(outro["data"])
+                        _completar(fisico, outro)
+                fisico.update(erp=e["erp"], id=id_, vendedor=e["vendedor"] or fisico.get("vendedor", ""))
+                codigo = e.get("codCliente")
+                if codigo:
+                    fisico["codCliente"] = codigo
+                nome_real = fisico.get("cliente") and not eh_codigo(fisico["cliente"])
+                if not nome_real:
+                    fisico["cliente"] = e["cliente"]
+                elif codigo:
+                    dias |= aprender_cliente(hist, clientes, codigo, fisico["cliente"])
+                hist[id_] = com_rastreio[e["erp"]] = fisico
+                completados += 1
+                dias.add(fisico["data"])
+                continue
             atual = hist.get(id_) or com_rastreio.get(e["erp"])
             if atual is None:
                 espera = hist.pop("ERP-" + e["erp"], None) if e["erp"] else None
@@ -464,8 +549,8 @@ def importar(nome, conteudo):
                     # chegou o rastreio de um pedido que estava aguardando codigo
                     e["cliente"] = e["cliente"] if e["cliente"] and not eh_codigo(e["cliente"]) else espera.get("cliente") or e["cliente"]
                     e["status"] = e.get("status") or ("" if espera.get("status") == "Pedido Cancelado" else espera.get("status", ""))
-                    if espera.get("enviado") == "Itu":
-                        e["enviado"] = "Itu"
+                    if espera.get("enviado") == "Físico":
+                        e["enviado"] = "Físico"
                     dias.add(espera["data"])
                 hist[id_] = {**e, "id": id_, "status": e.get("status", ""), "importadoEm": agora}
                 if e["erp"]:
@@ -520,6 +605,7 @@ def importar(nome, conteudo):
         "repetidos": len(validos) - novos - completados,
         "aguardando": aguardando,
         "diasAtualizados": sorted(dias),
+        "ids": ids,
         "arquivos": arquivos,
         "abertos": abertos,
     }
@@ -544,7 +630,7 @@ def mudar_status(ids, status):
 
 def mudar_enviado(id_, enviado):
     if enviado not in g.ENVIADO:
-        raise ValueError("Escolha Site ou Itu.")
+        raise ValueError("Escolha Site ou Fisico.")
     with travar():
         hist = carregar()
         e = hist.get(id_)

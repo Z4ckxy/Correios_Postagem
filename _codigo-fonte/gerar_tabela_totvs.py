@@ -97,20 +97,22 @@ def _data(v):
         return v.date()
     if isinstance(v, date):
         return v
-    m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(v or ""))
+    m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?!\d)", str(v or ""))
     if not m:
         return None
     try:
-        return date(int(m[3]), int(m[2]), int(m[1]))
+        return date(int(m[3]) + (2000 if len(m[3]) == 2 else 0), int(m[2]), int(m[1]))
     except ValueError:
         return None
 
 
 # por onde o pedido foi despachado; as planilhas importadas hoje sao todas de envio pelo site
-ENVIADO = ("Site", "Itu")
+ENVIADO = ("Site", "Físico")
 
 
 def normalizar_enviado(v):
+    if _norm(v) == "itu":  # nome que "Físico" tinha na primeira versao da coluna
+        return "Físico"
     return next((x for x in ENVIADO if _norm(x) == _norm(v)), "")
 
 
@@ -127,12 +129,47 @@ def _achar_cabecalho(linhas):
     return inicio, [_norm(c) for c in linhas[inicio]]
 
 
-def ler_arquivo(nome, conteudo):
-    """Le um DadosEntregues ou uma Tabela TOTVS ja preenchida.
+def _cep(v):
+    d = re.sub(r"\D", "", str(int(v)) if isinstance(v, float) else str(v or ""))
+    return f"{d.zfill(8)[:5]}-{d.zfill(8)[5:]}" if d else ""
 
-    Devolve (tipo, envios_validos, sem_rastreio); tipo e "dados" ou "tabela".
+
+def _ler_postagens(linhas, inicio, cab):
+    """Relatorio de postagens dos Correios (envio fisico): nao tem ERP nem vendedor, so o registro."""
+    def pega(r, coluna):
+        i = next((i for i, c in enumerate(cab) if c.startswith(coluna)), None)
+        return r[i] if i is not None and i < len(r) else None
+
+    envios = []
+    for r in linhas[inicio + 1:]:
+        rastreio = str(pega(r, "registro") or "").strip().upper()
+        dia = _data(pega(r, "postagem"))
+        if not RASTREIO_OK.match(rastreio) or not dia:
+            continue
+        envios.append({
+            "erp": "",
+            "cliente": " ".join(str(pega(r, "destinatario") or "").split()),
+            "vendedor": "",
+            "rastreio": rastreio,
+            "data": dia.isoformat(),
+            "enviado": "Físico",
+            "cep": _cep(pega(r, "cep")),
+            "servico": " ".join(str(pega(r, "servico") or "").split()),
+            "situacao": " ".join(str(pega(r, "situacao") or "").split()),
+        })
+    return envios
+
+
+def ler_arquivo(nome, conteudo):
+    """Le um DadosEntregues, uma Tabela TOTVS ja preenchida ou um relatorio de postagens.
+
+    Devolve (tipo, envios_validos, sem_rastreio); tipo e "dados", "tabela" ou "postagem".
     """
     linhas = _linhas_do_arquivo(nome, conteudo)
+    for i, r in enumerate(linhas):
+        cab = [_norm(c) for c in r]
+        if "destinatario" in cab and "registro" in cab:
+            return "postagem", _ler_postagens(linhas, i, cab), []
     _, cab = _achar_cabecalho(linhas)
     if "nome vended." in cab:
         return ("dados",) + _ler_dados_entregues(linhas)

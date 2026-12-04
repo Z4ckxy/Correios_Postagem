@@ -36,7 +36,7 @@ Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"
 
 [Files]
 Source: "..\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\Modelos\*"; DestDir: "{app}\Modelos"; Flags: ignoreversion recursesubdirs
+Source: "..\Modelos\Modelo de Tabela TOTVS.xlsx"; DestDir: "{app}\Modelos"; Flags: ignoreversion
 Source: "..\LEIA-ME.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\COMO CONFIGURAR A API DOS CORREIOS.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; aponta para a pasta dos dados no servidor; se a pessoa trocar a pasta, a atualizacao nao desfaz

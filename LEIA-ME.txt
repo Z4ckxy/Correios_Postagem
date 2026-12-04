@@ -32,17 +32,20 @@ USO DO DIA A DIA
 1. Tire o relatorio DadosEntregues no TOTVS (CSV ou Excel).
 2. Arraste o arquivo para a tela. So os vendedores da filial entram; nada e duplicado.
    Pedido que estava sem rastreio ganha o codigo quando ele aparece num arquivo novo.
+   O relatorio de postagens dos Correios (envio fisico, sem ERP) tambem pode ser arrastado:
+   o codigo de registro nao repete, e a tela para enviar abre sozinha.
 3. A tabela do dia ja e gravada em  <pasta dos dados>\Ano\Mes\Tabela ... dia.xlsx
 4. Na tabela da tela:
    - escolha o STATUS de cada envio (ou marque varios e aplique de uma vez);
    - clique no ERP, cliente ou vendedor para COPIAR;
    - no lapis ao lado do cliente voce edita o nome; no lapis do rastreio, o codigo;
    - clique no codigo de rastreio para abrir a pagina dos Correios com ele preenchido;
-   - na coluna ENVIADO escolha Site ou Itu (o que vem das planilhas entra como Site).
+   - na coluna ENVIADO escolha Site ou Fisico (o que vem das planilhas entra como Site).
 5. Bolinhas nos dias: verde = finalizados, amarelo = em aberto.
 
 Outros botoes:
 - Vendedores / Periodo / busca: filtram a tabela.
+- Tela para enviar: lista os despachados que estao na tabela, para copiar como imagem ou texto.
 - Checar repetidos: mostra os pedidos (ERP) que aparecem mais de uma vez, para voce
   conferir e remover o que sobra. O removido fica guardado em removidos.json.
 - Refazer planilha do dia: grava de novo a planilha do dia com o que esta no historico.

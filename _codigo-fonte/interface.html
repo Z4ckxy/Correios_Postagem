@@ -138,6 +138,9 @@ dialog { width: min(980px, calc(100% - 32px)); max-height: 85vh; padding: 16px; 
 dialog::backdrop { background: rgba(0, 0, 0, .5); }
 dialog h3 { font: 700 14px var(--font-body); margin: 16px 0 4px; }
 dialog table.totvs { min-width: 720px; font-size: 13px; }
+table.envio { border-collapse: collapse; width: 100%; font-size: 12px; background: #fff; color: #333; }
+table.envio th, table.envio td { border-bottom: 1px solid #ddd; padding: 6px 8px; text-align: left; white-space: nowrap; }
+table.envio .selo { display: inline-block; color: #fff; font-weight: 600; font-size: 11px; border-radius: 3px; padding: 1px 7px; }
 .sheet-empty { color: var(--muted); padding: 28px 8px; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 6px; font-weight: 500; max-width: calc(100% - 32px); z-index: 5; }
 .toast[hidden] { display: none; }
@@ -178,7 +181,7 @@ dialog table.totvs { min-width: 720px; font-size: 13px; }
     <div class="panel" style="padding:0;border:0;background:none">
       <div id="drop" class="drop" tabindex="0" role="button" aria-label="Enviar arquivos">
         <div>
-          <strong>Arraste aqui o DadosEntregues ou as tabelas antigas</strong>
+          <strong>Arraste aqui o DadosEntregues, o relatório de postagens ou as tabelas antigas</strong>
           <span>CSV ou .xlsx, um ou vários arquivos, ou uma pasta inteira. Nada é duplicado e os status que você já colocou são mantidos.</span>
         </div>
         <div class="row">
@@ -246,8 +249,14 @@ dialog table.totvs { min-width: 720px; font-size: 13px; }
             <option value="mes">Mês do dia</option>
             <option value="tudo">Todo o histórico</option>
           </select>
+          <select id="fEnviado" aria-label="Enviado por">
+            <option value="">Site e Físico</option>
+            <option value="Site">Só Site</option>
+            <option value="Físico">Só Físico</option>
+          </select>
           <input id="fBusca" type="search" placeholder="ERP, cliente ou rastreio" aria-label="Buscar">
           <button class="btn ghost" type="button" id="repetidos" title="Procura pedidos (ERP) que aparecem mais de uma vez no histórico">Checar repetidos</button>
+          <button class="btn ghost" type="button" id="telaEnvio" title="Monta a lista dos pedidos despachados que estão na tabela, para copiar e enviar">Tela para enviar</button>
           <button class="btn ghost" type="button" id="exportar">Exportar Excel</button>
           <button class="btn ghost" type="button" id="refazer" title="Grava de novo a planilha do dia com o que está no histórico">Refazer planilha do dia</button>
           <button class="btn" type="button" id="abrirExcel">Abrir tabela do dia</button>
@@ -278,6 +287,19 @@ dialog table.totvs { min-width: 720px; font-size: 13px; }
   </div>
   <p class="small" id="dupInfo" aria-live="polite"></p>
   <div id="dupLista" class="scroll"></div>
+</dialog>
+<dialog id="envDlg" aria-labelledby="envTitulo">
+  <div class="row" style="justify-content:space-between">
+    <h2 class="panel-title" id="envTitulo">Pedidos despachados</h2>
+    <span class="row">
+      <button class="btn sm" type="button" id="envImagem">Copiar imagem</button>
+      <button class="btn ghost sm" type="button" id="envSalvar">Salvar imagem</button>
+      <button class="btn ghost sm" type="button" id="envTexto">Copiar texto</button>
+      <button class="btn ghost sm" type="button" id="envFechar">Fechar</button>
+    </span>
+  </div>
+  <p class="small" id="envInfo" aria-live="polite"></p>
+  <div id="envLista" class="scroll"></div>
 </dialog>
 <div id="toast" class="toast" hidden></div>
 
@@ -379,9 +401,11 @@ function noPeriodo() {
   if (view.periodo === "mes") return envios.filter(e => e.data.slice(0, 7) === view.dia.slice(0, 7));
   return envios.filter(e => e.data === view.dia);
 }
+const vendedorDe = e => e.vendedor || "(sem vendedor)";
 function linhasVisiveis() {
   let l = noPeriodo();
-  if (view.vendedor) l = l.filter(e => e.vendedor === view.vendedor);
+  if (view.vendedor) l = l.filter(e => vendedorDe(e) === view.vendedor);
+  if ($("fEnviado").value) l = l.filter(e => e.enviado === $("fEnviado").value);
   if (view.filtro === "pendentes") l = l.filter(e => !e.status);
   else if (view.filtro === "entregues") l = l.filter(e => tom(e.status) === "ok");
   else if (view.filtro === "problemas") l = l.filter(e => tom(e.status) === "bad");
@@ -403,7 +427,7 @@ function render() {
 
   // resumo do período e vendedor escolhidos
   let base = noPeriodo();
-  if (view.vendedor) base = base.filter(e => e.vendedor === view.vendedor);
+  if (view.vendedor) base = base.filter(e => vendedorDe(e) === view.vendedor);
   const cont = f => base.filter(f).length;
   const total = base.length || 1;
   $("stats").innerHTML = [
@@ -421,14 +445,14 @@ function render() {
   $("vScope").textContent = "· " + nomeEscopo();
   $("vendors").innerHTML = `<button type="button" class="chip" data-v="" aria-pressed="${!view.vendedor}">Todos</button>` +
     Object.entries(vend).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([v, c]) =>
-      `<button type="button" class="chip${c.n ? "" : " zero"}" data-v="${esc(v === "(sem vendedor)" ? "" : v)}" aria-pressed="${view.vendedor === v}">
+      `<button type="button" class="chip${c.n ? "" : " zero"}" data-v="${esc(v)}" aria-pressed="${view.vendedor === v}">
         ${esc(semFilial(v))}<span class="c">${c.n}</span>${c.p ? `<span class="p">${c.p}</span>` : ""}</button>`).join("");
 
   // dias agrupados por mês, cada mês abre e fecha
   $("noDays").hidden = dias.length > 0;
   $("daysTools").hidden = !dias.length;
   if (!mesesAbertos) mesesAbertos = new Set(view.dia ? [view.dia.slice(0, 7)] : []);
-  const doVendedor = d => view.vendedor ? porDia[d].filter(e => e.vendedor === view.vendedor) : porDia[d];
+  const doVendedor = d => view.vendedor ? porDia[d].filter(e => vendedorDe(e) === view.vendedor) : porDia[d];
   const contagem = lista => {
     const fin = lista.filter(e => finalizado(e.status)).length, abe = lista.length - fin;
     return `<span class="cnt${fin ? "" : " zero"}" title="${plural(fin, "finalizado", "finalizados")}"><span class="dot done"></span>${fin}</span>` +
@@ -474,7 +498,7 @@ function render() {
       <td class="mono" data-id="${esc(e.id)}">${celulaRastreio(e)}</td>
       <td><span class="st-wrap"><select class="st s-${tom(e.status)}" data-st="${esc(e.id)}" aria-label="Status de ${esc(e.rastreio)}">${opcoesStatus(e.status || "")}</select>${e.status ? `<button type="button" class="cp-ic" data-copy="${esc(e.status)}" title="Copiar status" aria-label="Copiar status">${ICONE_COPIAR}</button>` : ""}</span>
         ${e.ultimoEvento ? `<span class="ev" title="Consultado em ${esc(e.consultadoEm || "")}">${esc(e.ultimoEvento)}${e.ultimoEventoEm ? " · " + esc(fmtBr(e.ultimoEventoEm.slice(0, 10))) : ""}</span>` : ""}</td>
-      <td><select class="st" data-env="${esc(e.id)}" aria-label="Enviado por, ERP ${esc(e.erp)}">${["Site", "Itu"].map(v => `<option${v === e.enviado ? " selected" : ""}>${v}</option>`).join("")}</select></td>
+      <td><select class="st" data-env="${esc(e.id)}" aria-label="Enviado por, ERP ${esc(e.erp)}">${["Site", "Físico"].map(v => `<option${v === e.enviado ? " selected" : ""}>${v}</option>`).join("")}</select></td>
     </tr>`).join("") + (linhas.length > LIM ? `<tr><td class="chk"></td><td colspan="7" class="sheet-empty">Mostrando ${LIM} de ${linhas.length}. Use o filtro de vendedor, período ou busca para ver o resto.</td></tr>` : "")
     : `<tr><td class="chk"></td><td colspan="7" class="sheet-empty">${envios.length ? "Nada aqui com esse filtro." : "A tabela aparece aqui depois do primeiro arquivo."}</td></tr>`;
   $("chkAll").checked = linhas.length > 0 && linhas.every(e => marcados.has(e.id));
@@ -629,6 +653,95 @@ $("dupLista").addEventListener("click", async ev => {
 });
 $("dupFechar").addEventListener("click", () => $("dupDlg").close());
 
+// ---------- tela para enviar os despachados ----------
+const CORES = { ok: "#2f7a4a", bad: "#a3322a", warn: "#f39c12", "": "#6b7280" };
+let paraEnviar = [];
+const despachado = e => RASTREIO_OK.test(e.rastreio) && e.status !== "Pedido Cancelado";
+const seloDe = e => e.status === "Em trânsito" ? "Trânsito" : e.status === "Retornou ao Remetente" ? "Devolvido"
+  : e.status && e.status.length <= 20 ? e.status : e.status ? "Atenção" : "Postado";
+function tituloEnvio() {
+  const dias = [...new Set(paraEnviar.map(e => e.data))].sort();
+  const quando = dias.length === 1 ? fmtBr(dias[0]) : `${fmtBr(dias[0])} até ${fmtBr(dias.at(-1))}`;
+  return `Pedidos despachados · Postagem ${quando}`;
+}
+function colunasEnvio() {
+  return [["Status", seloDe], ["Destinatário", e => e.cliente || ""], ["ERP", e => e.erp], ["Postagem", e => fmtBr(e.data)],
+    ["Registro", e => e.rastreio], ["CEP", e => e.cep || ""], ["Serviço", e => e.servico || ""],
+    ["Situação", e => e.ultimoEvento || e.status || ""]].filter(([, f]) => paraEnviar.some(e => f(e)));
+}
+function abrirTelaEnvio(lista) {
+  paraEnviar = lista.filter(despachado).sort((a, b) => a.data.localeCompare(b.data) || a.rastreio.localeCompare(b.rastreio));
+  if (!paraEnviar.length) { toast("Nenhum pedido despachado nessa lista."); return; }
+  const cols = colunasEnvio();
+  $("envInfo").textContent = `${tituloEnvio()} · ${plural(paraEnviar.length, "pedido", "pedidos")}`;
+  $("envLista").innerHTML = `<table class="envio"><thead><tr>${cols.map(([n]) => `<th>${n}</th>`).join("")}</tr></thead><tbody>` +
+    paraEnviar.map(e => `<tr>${cols.map(([n, f]) => n === "Status"
+      ? `<td><span class="selo" style="background:${CORES[tom(e.status)]}">${esc(f(e))}</span></td>` : `<td>${esc(f(e))}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table>`;
+  if (!$("envDlg").open) $("envDlg").showModal();
+}
+// a mesma tabela desenhada numa imagem, para colar no WhatsApp ou no e-mail
+function imagemEnvio() {
+  const cols = colunasEnvio(), LINHA = 30, TOPO = 66, M = 12;
+  const c = document.createElement("canvas"), x = c.getContext("2d");
+  const fonte = negrito => `${negrito ? "600 " : ""}13px "Segoe UI", Arial, sans-serif`;
+  const larguras = cols.map(([n, f]) => {
+    x.font = fonte(true); let w = x.measureText(n).width;
+    x.font = fonte(n === "Status"); paraEnviar.forEach(e => { w = Math.max(w, x.measureText(f(e)).width); });
+    return Math.ceil(w) + 24;
+  });
+  const largura = Math.max(larguras.reduce((a, b) => a + b, 0), 420) + M * 2;
+  const altura = TOPO + LINHA * paraEnviar.length + M;
+  const escala = altura <= 4000 ? 2 : 1;
+  c.width = largura * escala; c.height = altura * escala;
+  x.scale(escala, escala); x.textBaseline = "middle";
+  x.fillStyle = "#fff"; x.fillRect(0, 0, largura, altura);
+  x.fillStyle = "#1b2430"; x.font = `700 15px "Segoe UI", Arial, sans-serif`;
+  x.fillText(`${tituloEnvio()} · ${plural(paraEnviar.length, "pedido", "pedidos")}`, M, 20);
+  x.font = fonte(true);
+  let px = M; cols.forEach(([n], i) => { x.fillText(n, px + 8, 50); px += larguras[i]; });
+  paraEnviar.forEach((e, l) => {
+    const y = TOPO + l * LINHA;
+    x.fillStyle = "#ddd"; x.fillRect(M, y, largura - M * 2, 1);
+    let px = M;
+    cols.forEach(([n, f], i) => {
+      const v = f(e);
+      if (n === "Status") {
+        x.font = fonte(true); x.fillStyle = CORES[tom(e.status)];
+        x.fillRect(px + 4, y + 6, x.measureText(v).width + 12, LINHA - 11);
+        x.fillStyle = "#fff"; x.fillText(v, px + 10, y + LINHA / 2 + 1);
+      } else {
+        x.font = fonte(false); x.fillStyle = "#333"; x.fillText(v, px + 8, y + LINHA / 2 + 1);
+      }
+      px += larguras[i];
+    });
+  });
+  return new Promise((ok, erro) => c.toBlob(b => b ? ok(b) : erro(new Error("Lista grande demais para uma imagem. Filtre por dia.")), "image/png"));
+}
+$("telaEnvio").addEventListener("click", () => abrirTelaEnvio(linhasVisiveis()));
+$("envFechar").addEventListener("click", () => $("envDlg").close());
+$("envImagem").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": await imagemEnvio() })]);
+    toast("Imagem copiada. Cole com Ctrl+V.");
+    $("envInfo").textContent = "Imagem copiada. Cole com Ctrl+V no WhatsApp ou no e-mail.";
+  } catch (err) { $("envInfo").textContent = "Não consegui copiar a imagem. Use Salvar imagem."; }
+});
+$("envSalvar").addEventListener("click", async () => {
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await imagemEnvio());
+    a.download = `Pedidos despachados ${[...new Set(paraEnviar.map(e => e.data))].sort().join(" a ")}.png`.slice(0, 120);
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $("envInfo").textContent = "Imagem salva na pasta Downloads.";
+  } catch (err) { $("envInfo").textContent = err.message; }
+});
+$("envTexto").addEventListener("click", async () => {
+  const texto = `*${tituloEnvio()}*\n\n` + paraEnviar.map(e => `${e.cliente || "ERP " + e.erp} - ${e.rastreio} - ${seloDe(e)}`).join("\n");
+  try { await navigator.clipboard.writeText(texto); $("envInfo").textContent = "Texto copiado. Cole com Ctrl+V."; }
+  catch { $("envInfo").textContent = "Não consegui copiar o texto."; }
+});
+
 // ---------- importação ----------
 async function arquivosDoDrop(dt) {
   const itens = [...dt.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
@@ -651,7 +764,7 @@ async function importar(lista) {
   const arquivos = [...lista].filter(f => /\.(csv|txt|xlsx|xlsm)$/i.test(f.name) && !f.name.startsWith("~$"));
   const result = $("result");
   if (!arquivos.length) { result.textContent = "Nenhum arquivo CSV ou .xlsx encontrado."; return; }
-  const soma = { novos: 0, completados: 0, repetidos: 0, aguardando: 0, dias: new Set(), arquivos: 0, abertos: new Set(), erros: [] };
+  const soma = { novos: 0, completados: 0, repetidos: 0, aguardando: 0, dias: new Set(), arquivos: 0, abertos: new Set(), erros: [], ids: new Set() };
   importando = true;
   for (const [i, f] of arquivos.entries()) {
     result.textContent = `Importando ${i + 1} de ${arquivos.length}: ${f.name}`;
@@ -659,6 +772,7 @@ async function importar(lista) {
       const r = await api("/importar", await f.arrayBuffer(), { "X-Nome-Arquivo": encodeURIComponent(f.name) });
       soma.novos += r.novos; soma.completados += r.completados; soma.repetidos += r.repetidos;
       soma.aguardando += r.aguardando || 0; soma.arquivos += r.arquivos.length;
+      (r.ids || []).forEach(x => soma.ids.add(x));
       r.diasAtualizados.forEach(d => soma.dias.add(d)); r.abertos.forEach(d => soma.abertos.add(d));
     } catch (e) { soma.erros.push(`${f.name}: ${e.message}`); }
   }
@@ -675,6 +789,8 @@ async function importar(lista) {
   result.innerHTML = partes.filter(Boolean).join("");
   await carregar();
   if (soma.dias.size) { view.dia = [...soma.dias].sort().at(-1); abrirMesDoDia(); render(); }
+  // relatorio de postagens: ja abre a tela para enviar com o que veio no arquivo
+  if (soma.ids.size) abrirTelaEnvio(envios.filter(e => soma.ids.has(e.id)));
 }
 
 // ---------- Correios ----------
@@ -776,6 +892,7 @@ $("vendors").addEventListener("click", e => {
 });
 $("fPeriodo").addEventListener("change", e => { view.periodo = e.target.value; marcados.clear(); render(); });
 $("fBusca").addEventListener("input", render);
+$("fEnviado").addEventListener("change", () => { marcados.clear(); render(); });
 $("rows").addEventListener("change", e => {
   if (e.target.dataset.env !== undefined) salvarEnviado(e.target.dataset.env, e.target.value);
   if (e.target.dataset.st !== undefined) salvarStatus([e.target.dataset.st], e.target.value);
