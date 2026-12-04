@@ -106,6 +106,14 @@ def _data(v):
         return None
 
 
+# por onde o pedido foi despachado; as planilhas importadas hoje sao todas de envio pelo site
+ENVIADO = ("Site", "Itu")
+
+
+def normalizar_enviado(v):
+    return next((x for x in ENVIADO if _norm(x) == _norm(v)), "")
+
+
 def _erp(v):
     """Numero do pedido como texto, sem zero a esquerda: "049486" e 49486 sao o mesmo pedido."""
     s = str(int(v)) if isinstance(v, float) else str(v or "").strip()
@@ -155,6 +163,7 @@ def _ler_dados_entregues(linhas):
             "vendedor": vendedor,
             "rastreio": str(r[idx["rastreio"]] or "").strip().upper(),
             "data": dia.isoformat(),
+            "enviado": "Site",
         }
         (validos if RASTREIO_OK.match(envio["rastreio"]) else sem_rastreio).append(envio)
     return validos, sem_rastreio
@@ -169,7 +178,7 @@ def _ler_tabela_totvs(nome, linhas):
     idx = {
         "data": col("data"), "erp": col("erp"), "cliente": col("cliente", "cleinte"),
         "vendedor": col("vendedor", "vedndedor"), "rastreio": col("rastreio", "registro"),
-        "status": col("status"),
+        "status": col("status"), "enviado": col("enviado"),
     }
     if idx["rastreio"] is None:
         raise ValueError(f"{nome}: coluna RASTREIO/REGISTRO nao encontrada.")
@@ -196,6 +205,7 @@ def _ler_tabela_totvs(nome, linhas):
             "rastreio": rastreio,
             "data": dia.isoformat(),
             "status": normalizar_status(pega(r, "status")),
+            "enviado": normalizar_enviado(pega(r, "enviado")) or "Site",
         }
         (validos if RASTREIO_OK.match(rastreio) else sem_rastreio).append(envio)
     return validos, sem_rastreio
@@ -219,8 +229,13 @@ def salvar_tabela(dia, envios, destino=None, titulo=None):
     ws = wb.active
     ws["A1"] = titulo or f"{titulo_base()} - {dia:%d/%m/%Y}"
 
-    # cabecalho do modelo: DATA, ERP, CLIENTE, VENDEDOR, RASTREIO, STATUS
-    estilo = [copy.copy(ws.cell(3, c)._style) for c in range(1, 7)]
+    # cabecalho do modelo: DATA, ERP, CLIENTE, VENDEDOR, RASTREIO, STATUS; a coluna ENVIADO entra aqui
+    ws.unmerge_cells("A1:F1")
+    ws.merge_cells("A1:G1")
+    for linha in (1, 2, 3):
+        ws.cell(linha, 7)._style = copy.copy(ws.cell(linha, 6)._style)
+    ws["G2"] = "ENVIADO"
+    estilo = [copy.copy(ws.cell(3, c)._style) for c in range(1, 8)]
     altura = ws.row_dimensions[3].height
     ws.delete_rows(3, ws.max_row)
 
@@ -233,6 +248,7 @@ def salvar_tabela(dia, envios, destino=None, titulo=None):
             e["vendedor"],
             e["rastreio"],
             e.get("status") or None,  # STATUS fica em branco ate ser preenchido
+            e.get("enviado") or "Site",
         ]
         for c, v in enumerate(valores, start=1):
             cel = ws.cell(i, c, v)
@@ -241,7 +257,7 @@ def salvar_tabela(dia, envios, destino=None, titulo=None):
         ws.row_dimensions[i].height = altura
 
     largura_cliente = max([10] + [len(e["cliente"] or "") + 2 for e in envios])
-    for col, w in {"A": 12, "B": 9, "C": min(largura_cliente, 40), "D": 30, "E": 17, "F": 22}.items():
+    for col, w in {"A": 12, "B": 9, "C": min(largura_cliente, 40), "D": 30, "E": 17, "F": 22, "G": 11}.items():
         ws.column_dimensions[col].width = w
 
     destino = destino or caminho_tabela(dia)

@@ -196,6 +196,8 @@ def mesclar_em(destino):
                 hist[id_] = e
                 novos += 1
                 continue
+            if e.get("enviado") == "Itu":
+                atual["enviado"] = "Itu"
             for campo in ("cliente", "status", "codCliente", "vendedor"):
                 if e.get(campo) and not atual.get(campo):
                     atual[campo] = e[campo]
@@ -308,7 +310,10 @@ def ler_json(arq):
 
 
 def carregar():
-    return ler_json(arq_historico())
+    hist = ler_json(arq_historico())
+    for e in hist.values():
+        e.setdefault("enviado", "Site")  # historico de antes da coluna ENVIADO
+    return hist
 
 
 def gravar(dados, caminho=None):
@@ -381,6 +386,8 @@ def _completar(destino, origem):
         destino["status"] = origem["status"]
         if "origemStatus" in origem:
             destino["origemStatus"] = origem["origemStatus"]
+    if origem.get("enviado") == "Itu":  # "Site" e o padrao; "Itu" foi marcado de proposito
+        destino["enviado"] = "Itu"
     for campo, valor in origem.items():
         if campo not in ("id", "erp", "rastreio", "status", "origemStatus") and valor and not destino.get(campo):
             destino[campo] = valor
@@ -457,6 +464,8 @@ def importar(nome, conteudo):
                     # chegou o rastreio de um pedido que estava aguardando codigo
                     e["cliente"] = e["cliente"] if e["cliente"] and not eh_codigo(e["cliente"]) else espera.get("cliente") or e["cliente"]
                     e["status"] = e.get("status") or ("" if espera.get("status") == "Pedido Cancelado" else espera.get("status", ""))
+                    if espera.get("enviado") == "Itu":
+                        e["enviado"] = "Itu"
                     dias.add(espera["data"])
                 hist[id_] = {**e, "id": id_, "status": e.get("status", ""), "importadoEm": agora}
                 if e["erp"]:
@@ -531,6 +540,77 @@ def mudar_status(ids, status):
     if abertos:
         aviso = "Status salvo, mas a planilha do dia esta aberta no Excel. Feche e mude qualquer status de novo para atualizar o arquivo."
     return {"ok": True, "aviso": aviso}
+
+
+def mudar_enviado(id_, enviado):
+    if enviado not in g.ENVIADO:
+        raise ValueError("Escolha Site ou Itu.")
+    with travar():
+        hist = carregar()
+        e = hist.get(id_)
+        if e is None:
+            raise ValueError("Envio nao encontrado.")
+        e["enviado"] = enviado
+        gravar(hist)
+        _, abertos = regravar_dias(hist, {e["data"]})
+    aviso = "Salvo, mas a planilha do dia esta aberta no Excel." if abertos else None
+    return {"ok": True, "aviso": aviso}
+
+
+def grupos_repetidos(hist):
+    """Pedidos (ERP) que aparecem mais de uma vez no historico.
+
+    A mesma etiqueta em ERPs diferentes nao conta: um objeto pode levar mais de um pedido.
+    """
+    por_erp = {}
+    for e in hist.values():
+        if e.get("erp"):
+            por_erp.setdefault(e["erp"], []).append(e)
+    return [{"erp": erp, "envios": sorted(v, key=lambda e: (e["data"], e["id"]))}
+            for erp, v in sorted(por_erp.items(), key=lambda x: (max(e["data"] for e in x[1]), x[0]), reverse=True)
+            if len(v) > 1]
+
+
+def checar_repetidos():
+    with travar():
+        hist = carregar()
+        antes = len(hist)
+        # o mesmo numero escrito com e sem zero na frente e junto sozinho
+        dias = juntar_erps_com_zero(hist)
+        if dias:
+            gravar(hist)
+            regravar_dias(hist, dias)
+    return {"juntados": antes - len(hist), "grupos": grupos_repetidos(hist)}
+
+
+def remover_repetido(id_):
+    """Tira um dos registros de um pedido repetido; uma copia fica em removidos.json."""
+    with travar():
+        hist = carregar()
+        e = hist.get(id_)
+        if e is None:
+            raise ValueError("Envio nao encontrado. Clique em Checar repetidos de novo.")
+        outros = [x for x in hist.values() if x is not e and e["erp"] and x["erp"] == e["erp"]]
+        if not outros:
+            raise ValueError("Esse pedido nao esta mais repetido, entao nao foi removido.")
+        arq = g.SAIDA / "removidos.json"
+        removidos = ler_json(arq)
+        removidos[f"{datetime.now():%Y-%m-%d %H:%M:%S} {id_}"] = e
+        gravar(removidos, arq)
+        del hist[id_]
+        dias = {e["data"]}
+        # quem fica herda o que so o removido tinha
+        destino = next((x for x in outros if RASTREIO_OK.match(x["rastreio"])), outros[0])
+        if id_.startswith("ERP-"):
+            _completar(destino, e)
+        else:
+            # status e eventos pertencem ao rastreio removido: so o nome do cliente passa
+            _completar(destino, {k: e[k] for k in ("id", "cliente", "codCliente", "enviado") if k in e})
+        dias.add(destino["data"])
+        gravar(hist)
+        _, abertos = regravar_dias(hist, dias)
+    aviso = "Removido, mas a planilha do dia esta aberta no Excel." if abertos else None
+    return {"ok": True, "aviso": aviso, "grupos": grupos_repetidos(hist)}
 
 
 def mudar_cliente(id_, nome):
@@ -821,6 +901,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(mudar_status(pedido.get("ids", []), str(pedido.get("status", "")).strip()))
             elif self.path == "/cliente":
                 self._json(mudar_cliente(str(pedido.get("id", "")), " ".join(str(pedido.get("cliente", "")).split())))
+            elif self.path == "/enviado":
+                self._json(mudar_enviado(str(pedido.get("id", "")), str(pedido.get("enviado", ""))))
+            elif self.path == "/repetidos":
+                self._json(checar_repetidos())
+            elif self.path == "/repetidos/remover":
+                self._json(remover_repetido(str(pedido.get("id", ""))))
             elif self.path == "/refazer":
                 self._json(refazer_dia(str(pedido.get("dia", ""))))
             elif self.path == "/rastreio":

@@ -108,9 +108,11 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .tools select, .tools input { font: 14px var(--font-body); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .bulk[hidden] { display: none; }
 .scroll { overflow-x: auto; }
-table.totvs { border-collapse: collapse; width: 100%; min-width: 860px; font-variant-numeric: tabular-nums; }
-table.totvs th, table.totvs td { border: 1px solid var(--sheet-line); text-align: center; padding: 4px 8px; height: 34px; }
+table.totvs { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13px; font-variant-numeric: tabular-nums; }
+table.totvs th, table.totvs td { border: 1px solid var(--sheet-line); text-align: center; padding: 4px 5px; height: 34px; }
 table.totvs td { white-space: nowrap; }
+table.totvs td .st[data-st] { max-width: 170px; }
+table.totvs td.vend { white-space: normal; }
 table.totvs td.cli { white-space: normal; max-width: 280px; text-align: left; }
 .cp { font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; padding: 2px 4px; margin: -2px -4px; cursor: copy; text-align: inherit; }
 .cp:hover { background: var(--drop); text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -132,6 +134,10 @@ table.totvs .chk { width: 34px; }
 .st.s-warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 .st.s-bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
 .ev { display: block; font-size: 11px; color: var(--muted); white-space: normal; max-width: 220px; margin: 2px auto 0; }
+dialog { width: min(980px, calc(100% - 32px)); max-height: 85vh; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog h3 { font: 700 14px var(--font-body); margin: 16px 0 4px; }
+dialog table.totvs { min-width: 720px; font-size: 13px; }
 .sheet-empty { color: var(--muted); padding: 28px 8px; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 6px; font-weight: 500; max-width: calc(100% - 32px); z-index: 5; }
 .toast[hidden] { display: none; }
@@ -241,6 +247,7 @@ table.totvs .chk { width: 34px; }
             <option value="tudo">Todo o histórico</option>
           </select>
           <input id="fBusca" type="search" placeholder="ERP, cliente ou rastreio" aria-label="Buscar">
+          <button class="btn ghost" type="button" id="repetidos" title="Procura pedidos (ERP) que aparecem mais de uma vez no histórico">Checar repetidos</button>
           <button class="btn ghost" type="button" id="exportar">Exportar Excel</button>
           <button class="btn ghost" type="button" id="refazer" title="Grava de novo a planilha do dia com o que está no histórico">Refazer planilha do dia</button>
           <button class="btn" type="button" id="abrirExcel">Abrir tabela do dia</button>
@@ -255,8 +262,8 @@ table.totvs .chk { width: 34px; }
       <div class="scroll">
         <table class="totvs">
           <thead>
-            <tr class="title"><th class="chk" style="border:0"></th><th colspan="6" id="sheetTitle">CORREIOS - TOTVS</th></tr>
-            <tr class="cols"><th class="chk"><input type="checkbox" id="chkAll" aria-label="Selecionar todos"></th><th>DATA</th><th>ERP</th><th>CLIENTE</th><th>VENDEDOR</th><th>RASTREIO</th><th>STATUS</th></tr>
+            <tr class="title"><th class="chk" style="border:0"></th><th colspan="7" id="sheetTitle">CORREIOS - TOTVS</th></tr>
+            <tr class="cols"><th class="chk"><input type="checkbox" id="chkAll" aria-label="Selecionar todos"></th><th>DATA</th><th>ERP</th><th>CLIENTE</th><th>VENDEDOR</th><th>RASTREIO</th><th>STATUS</th><th>ENVIADO</th></tr>
           </thead>
           <tbody id="rows"></tbody>
         </table>
@@ -264,6 +271,14 @@ table.totvs .chk { width: 34px; }
     </section>
   </div>
 </div>
+<dialog id="dupDlg" aria-labelledby="dupTitulo">
+  <div class="row" style="justify-content:space-between">
+    <h2 class="panel-title" id="dupTitulo">Pedidos repetidos</h2>
+    <button class="btn ghost sm" type="button" id="dupFechar">Fechar</button>
+  </div>
+  <p class="small" id="dupInfo" aria-live="polite"></p>
+  <div id="dupLista" class="scroll"></div>
+</dialog>
 <div id="toast" class="toast" hidden></div>
 
 <script>
@@ -455,12 +470,13 @@ function render() {
       <td class="chk"><input type="checkbox" data-chk="${esc(e.id)}"${marcados.has(e.id) ? " checked" : ""} aria-label="Selecionar ${esc(e.rastreio)}"></td>
       <td>${fmtBr(e.data)}</td><td>${copiavel(e.erp)}</td>
       <td class="cli" data-id="${esc(e.id)}">${celulaCliente(e)}</td>
-      <td>${copiavel(e.vendedor)}</td>
+      <td class="vend">${copiavel(e.vendedor)}</td>
       <td class="mono" data-id="${esc(e.id)}">${celulaRastreio(e)}</td>
       <td><span class="st-wrap"><select class="st s-${tom(e.status)}" data-st="${esc(e.id)}" aria-label="Status de ${esc(e.rastreio)}">${opcoesStatus(e.status || "")}</select>${e.status ? `<button type="button" class="cp-ic" data-copy="${esc(e.status)}" title="Copiar status" aria-label="Copiar status">${ICONE_COPIAR}</button>` : ""}</span>
         ${e.ultimoEvento ? `<span class="ev" title="Consultado em ${esc(e.consultadoEm || "")}">${esc(e.ultimoEvento)}${e.ultimoEventoEm ? " · " + esc(fmtBr(e.ultimoEventoEm.slice(0, 10))) : ""}</span>` : ""}</td>
-    </tr>`).join("") + (linhas.length > LIM ? `<tr><td class="chk"></td><td colspan="6" class="sheet-empty">Mostrando ${LIM} de ${linhas.length}. Use o filtro de vendedor, período ou busca para ver o resto.</td></tr>` : "")
-    : `<tr><td class="chk"></td><td colspan="6" class="sheet-empty">${envios.length ? "Nada aqui com esse filtro." : "A tabela aparece aqui depois do primeiro arquivo."}</td></tr>`;
+      <td><select class="st" data-env="${esc(e.id)}" aria-label="Enviado por, ERP ${esc(e.erp)}">${["Site", "Itu"].map(v => `<option${v === e.enviado ? " selected" : ""}>${v}</option>`).join("")}</select></td>
+    </tr>`).join("") + (linhas.length > LIM ? `<tr><td class="chk"></td><td colspan="7" class="sheet-empty">Mostrando ${LIM} de ${linhas.length}. Use o filtro de vendedor, período ou busca para ver o resto.</td></tr>` : "")
+    : `<tr><td class="chk"></td><td colspan="7" class="sheet-empty">${envios.length ? "Nada aqui com esse filtro." : "A tabela aparece aqui depois do primeiro arquivo."}</td></tr>`;
   $("chkAll").checked = linhas.length > 0 && linhas.every(e => marcados.has(e.id));
   atualizarBulk();
 }
@@ -568,6 +584,50 @@ async function salvarStatus(ids, status) {
   } catch (err) { toast(err.message); }
   render();
 }
+
+async function salvarEnviado(id, enviado) {
+  try {
+    const r = await postJson("/enviado", { id, enviado });
+    const e = envios.find(x => x.id === id); if (e) e.enviado = enviado;
+    toast(r.aviso || "Salvo na planilha");
+  } catch (err) { toast(err.message); }
+  render();
+}
+
+// ---------- pedidos repetidos ----------
+function mostrarRepetidos(grupos, juntados = 0) {
+  const partes = [];
+  if (juntados) partes.push(`${plural(juntados, "registro com zero na frente foi juntado", "registros com zero na frente foram juntados")}.`);
+  partes.push(grupos.length
+    ? `${plural(grupos.length, "pedido aparece", "pedidos aparecem")} mais de uma vez. Confira e remova o registro que está sobrando. Se os dois envios existiram (reenvio ou troca de código), deixe como está.`
+    : "Nenhum pedido repetido.");
+  $("dupInfo").textContent = partes.join(" ");
+  $("dupLista").innerHTML = grupos.map(g => `<h3>ERP ${esc(g.erp)}</h3>
+    <table class="totvs"><thead><tr class="cols"><th>DATA</th><th>CLIENTE</th><th>VENDEDOR</th><th>RASTREIO</th><th>STATUS</th><th>ENVIADO</th><th></th></tr></thead>
+    <tbody>${g.envios.map(e => `<tr><td>${fmtBr(e.data)}</td><td class="cli">${esc(e.cliente)}</td><td>${esc(e.vendedor)}</td>
+      <td class="mono">${esc(e.rastreio)}</td><td>${esc(e.status || "—")}</td><td>${esc(e.enviado)}</td>
+      <td><button type="button" class="btn ghost sm" data-remover="${esc(e.id)}" data-rotulo="ERP ${esc(g.erp)} · ${esc(e.rastreio)}">Remover</button></td></tr>`).join("")}</tbody></table>`).join("");
+}
+$("repetidos").addEventListener("click", async () => {
+  try {
+    const r = await postJson("/repetidos", {});
+    mostrarRepetidos(r.grupos, r.juntados);
+    $("dupDlg").showModal();
+    if (r.juntados) carregar();
+  } catch (err) { toast(err.message); }
+});
+$("dupLista").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-remover]"); if (!b) return;
+  if (!confirm(`Remover ${b.dataset.rotulo}? Uma cópia fica no arquivo removidos.json, na pasta dos dados.`)) return;
+  b.disabled = true;
+  try {
+    const r = await postJson("/repetidos/remover", { id: b.dataset.remover });
+    mostrarRepetidos(r.grupos);
+    await carregar();
+    toast(r.aviso || "Registro removido");
+  } catch (err) { alert(err.message); b.disabled = false; }
+});
+$("dupFechar").addEventListener("click", () => $("dupDlg").close());
 
 // ---------- importação ----------
 async function arquivosDoDrop(dt) {
@@ -717,6 +777,7 @@ $("vendors").addEventListener("click", e => {
 $("fPeriodo").addEventListener("change", e => { view.periodo = e.target.value; marcados.clear(); render(); });
 $("fBusca").addEventListener("input", render);
 $("rows").addEventListener("change", e => {
+  if (e.target.dataset.env !== undefined) salvarEnviado(e.target.dataset.env, e.target.value);
   if (e.target.dataset.st !== undefined) salvarStatus([e.target.dataset.st], e.target.value);
   if (e.target.dataset.chk !== undefined) {
     e.target.checked ? marcados.add(e.target.dataset.chk) : marcados.delete(e.target.dataset.chk);
