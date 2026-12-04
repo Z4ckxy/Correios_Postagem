@@ -107,7 +107,9 @@ def _data(v):
 
 
 def _erp(v):
-    return str(int(v)) if isinstance(v, float) else str(v or "").strip()
+    """Numero do pedido como texto, sem zero a esquerda: "049486" e 49486 sao o mesmo pedido."""
+    s = str(int(v)) if isinstance(v, float) else str(v or "").strip()
+    return str(int(s)) if s.isdigit() else s
 
 
 def _achar_cabecalho(linhas):

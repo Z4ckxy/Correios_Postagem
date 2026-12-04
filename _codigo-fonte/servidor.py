@@ -371,13 +371,77 @@ def guardar_sem_rastreio(hist, e, agora):
     return id_
 
 
+def _completar(destino, origem):
+    """Junta dois registros do mesmo pedido: o destino fica com o que faltava nele."""
+    if (not destino.get("cliente") or eh_codigo(destino["cliente"])) and origem.get("cliente") and not eh_codigo(origem["cliente"]):
+        destino["cliente"] = origem["cliente"]
+    # "Pedido Cancelado" de quem estava aguardando codigo nao vale para o envio que ganhou rastreio
+    cancelado_antigo = origem.get("id", "").startswith("ERP-") and origem.get("status") == "Pedido Cancelado"
+    if not destino.get("status") and origem.get("status") and not cancelado_antigo:
+        destino["status"] = origem["status"]
+        if "origemStatus" in origem:
+            destino["origemStatus"] = origem["origemStatus"]
+    for campo, valor in origem.items():
+        if campo not in ("id", "erp", "rastreio", "status", "origemStatus") and valor and not destino.get(campo):
+            destino[campo] = valor
+
+
+def juntar_erps_com_zero(hist):
+    """Versoes antigas guardavam "049486" e "49486" como pedidos diferentes: junta num so.
+
+    Devolve os dias que mudaram (para regravar as planilhas).
+    """
+    dias = set()
+    for id_, e in list(hist.items()):
+        erp = e.get("erp") or ""
+        if not (erp.isdigit() and erp != str(int(erp))) or id_ not in hist:
+            continue
+        erp = str(int(erp))
+        del hist[id_]
+        e["erp"] = erp
+        if id_.startswith("ERP-"):
+            novo_id = "ERP-" + erp
+            # o pedido ja tem rastreio com o numero sem zero: o "aguardando" sai
+            alvo = next((x for x in hist.values() if x["erp"] == erp and RASTREIO_OK.match(x["rastreio"])), None)
+        else:
+            novo_id = f"{e['rastreio']}|{erp}"
+            espera = hist.pop("ERP-" + erp, None)
+            if espera:
+                dias.add(espera["data"])
+                _completar(e, espera)
+            alvo = None
+        alvo = alvo or hist.get(novo_id)
+        if alvo:
+            _completar(alvo, e)
+            dias.add(alvo["data"])
+        else:
+            e["id"] = novo_id
+            hist[novo_id] = e
+        dias.add(e["data"])
+    return dias
+
+
+def arrumar_historico():
+    """Roda ao abrir o programa: corrige o historico gravado por versoes antigas."""
+    try:
+        with travar():
+            hist = carregar()
+            dias = juntar_erps_com_zero(hist)
+            if dias:
+                gravar(hist)
+                regravar_dias(hist, dias)
+    except Exception:  # noqa: BLE001 - nao impede o programa de abrir; o importar tenta de novo
+        traceback.print_exc()
+
+
 def importar(nome, conteudo):
     tipo, validos, sem_rastreio = ler_arquivo(nome, conteudo)
     with travar():
         hist = carregar()
         clientes = carregar_clientes()
         agora = datetime.now().isoformat(timespec="seconds")
-        novos, completados, aguardando, dias = 0, 0, 0, set()
+        novos, completados, aguardando = 0, 0, 0
+        dias = juntar_erps_com_zero(hist)
         # o envio e reconhecido pelo ERP: pedido que ja tem rastreio nao ganha outro
         com_rastreio = {x["erp"]: x for x in hist.values() if x["erp"] and RASTREIO_OK.match(x["rastreio"])}
         for e in validos:
@@ -846,6 +910,7 @@ def main():
             webbrowser.open(url)
         return
     Handler.servidor = servidor
+    threading.Thread(target=arrumar_historico, daemon=True).start()
     threading.Thread(target=checar_atualizacao, daemon=True).start()
     print(f"Controle Correios rodando em {url}")
     print(f"Pasta dos dados: {g.SAIDA}")
