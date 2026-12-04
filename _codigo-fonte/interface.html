@@ -492,7 +492,7 @@ function render() {
   const LIM = 1500;
   $("rows").innerHTML = linhas.length ? linhas.slice(0, LIM).map(e => `<tr>
       <td class="chk"><input type="checkbox" data-chk="${esc(e.id)}"${marcados.has(e.id) ? " checked" : ""} aria-label="Selecionar ${esc(e.rastreio)}"></td>
-      <td>${fmtBr(e.data)}</td><td>${copiavel(e.erp)}</td>
+      <td>${fmtBr(e.data)}</td><td data-id="${esc(e.id)}">${celulaErp(e)}</td>
       <td class="cli" data-id="${esc(e.id)}">${celulaCliente(e)}</td>
       <td class="vend">${copiavel(e.vendedor)}</td>
       <td class="mono" data-id="${esc(e.id)}">${celulaRastreio(e)}</td>
@@ -558,6 +558,32 @@ function editarCliente(td) {
 // a página dos Correios já abre com o código preenchido por ?objetos=; só falta o captcha
 const RASTREIO_OK = /^[A-Z]{2}\d{9}[A-Z]{2}$/;
 const URL_CORREIOS = "https://rastreamento.correios.com.br/app/index.php?objetos=";
+function celulaErp(e) {
+  if (!e.erp) return `<button type="button" class="falta" data-edit-erp>+ ERP</button>`;
+  return `<span class="cli-row">${copiavel(e.erp)}<button type="button" class="cp-ic" data-edit-erp title="Editar ERP" aria-label="Editar ERP">✎</button></span>`;
+}
+function editarErp(td) {
+  if (td.querySelector("input")) return;
+  const e = envios.find(x => x.id === td.dataset.id); if (!e) return;
+  const inp = document.createElement("input");
+  inp.className = "cli-in"; inp.style.minWidth = "80px"; inp.style.width = "90px"; inp.maxLength = 10; inp.inputMode = "numeric";
+  inp.value = e.erp; inp.placeholder = "ERP"; inp.setAttribute("aria-label", "ERP do rastreio " + e.rastreio);
+  td.innerHTML = ""; td.appendChild(inp); inp.focus(); inp.select();
+  let feito = false;
+  const fim = async salvar => {
+    if (feito) return; feito = true;
+    const erp = inp.value.trim();
+    if (!salvar || !erp || erp === e.erp) { td.innerHTML = celulaErp(e); return; }
+    try {
+      const r = await postJson("/erp", { id: e.id, erp });
+      if (marcados.delete(e.id)) marcados.add(r.id);
+      await carregar();
+      toast(r.aviso || "ERP salvo na planilha");
+    } catch (err) { toast(err.message); td.innerHTML = celulaErp(e); }
+  };
+  inp.addEventListener("keydown", k => { if (k.key === "Enter") fim(true); if (k.key === "Escape") fim(false); });
+  inp.addEventListener("blur", () => fim(true));
+}
 function celulaRastreio(e) {
   const editar = `<button type="button" class="cp-ic" data-edit-rastreio title="Editar código de rastreio" aria-label="Editar código de rastreio">✎</button>`;
   if (!RASTREIO_OK.test(e.rastreio)) return `<span class="cli-row"><button type="button" class="falta" data-edit-rastreio>${esc(e.rastreio)} · pôr código</button></span>`;
@@ -907,6 +933,8 @@ $("rows").addEventListener("click", e => {
   if (cp) { copiar(cp); return; }
   const co = e.target.closest("[data-correios]");
   if (co) { abrirCorreios(co); return; }
+  const ep = e.target.closest("[data-edit-erp]");
+  if (ep) { editarErp(ep.closest("td[data-id]")); return; }
   const er = e.target.closest("[data-edit-rastreio]");
   if (er) { editarRastreio(er.closest("td[data-id]")); return; }
   const ed = e.target.closest("[data-edit]");

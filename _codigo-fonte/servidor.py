@@ -542,7 +542,8 @@ def importar(nome, conteudo):
                 completados += 1
                 dias.add(fisico["data"])
                 continue
-            atual = hist.get(id_) or com_rastreio.get(e["erp"])
+            atual = hist.get(id_) or (com_rastreio.get(e["erp"]) if e["erp"] else
+                                      next((x for x in hist.values() if x["rastreio"] == e["rastreio"]), None))
             if atual is None:
                 espera = hist.pop("ERP-" + e["erp"], None) if e["erp"] else None
                 if espera:
@@ -718,6 +719,43 @@ def mudar_cliente(id_, nome):
         _, abertos = regravar_dias(hist, dias)
     aviso = "Cliente salvo, mas a planilha do dia esta aberta no Excel." if abertos else None
     return {"ok": True, "outros": outros, "aviso": aviso}
+
+
+def mudar_erp(id_, novo):
+    """Poe ou corrige o ERP (o envio fisico chega sem). O id leva o ERP, entao muda junto."""
+    novo = re.sub(r"\s+", "", novo)
+    if not re.fullmatch(r"\d{1,10}", novo) or int(novo) == 0:
+        raise ValueError("ERP invalido. Digite so o numero do pedido.")
+    novo = str(int(novo))
+    with travar():
+        hist = carregar()
+        e = hist.get(id_)
+        if e is None:
+            raise ValueError("Envio nao encontrado.")
+        if novo == e["erp"]:
+            return {"ok": True, "id": id_, "aviso": None}
+        com_codigo = RASTREIO_OK.match(e["rastreio"])
+        novo_id = f"{e['rastreio']}|{novo}" if com_codigo else "ERP-" + novo
+        if novo_id in hist:
+            raise ValueError(f"Ja existe um envio com o ERP {novo} para esse rastreio.")
+        del hist[id_]
+        e.update(erp=novo, id=novo_id)
+        dias = {e["data"]}
+        # o pedido que estava aguardando codigo e este envio: junta (traz o vendedor)
+        espera = hist.pop("ERP-" + novo, None) if com_codigo else None
+        if espera:
+            _completar(e, espera)
+            dias.add(espera["data"])
+        repetido = any(x["erp"] == novo for x in hist.values())
+        hist[novo_id] = e
+        gravar(hist)
+        _, abertos = regravar_dias(hist, dias)
+    aviso = None
+    if abertos:
+        aviso = "ERP salvo, mas a planilha do dia esta aberta no Excel."
+    elif repetido:
+        aviso = f"ERP salvo. Atencao: o ERP {novo} aparece em outro envio (veja Checar repetidos)."
+    return {"ok": True, "id": novo_id, "aviso": aviso}
 
 
 def mudar_rastreio(id_, novo):
@@ -995,6 +1033,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(remover_repetido(str(pedido.get("id", ""))))
             elif self.path == "/refazer":
                 self._json(refazer_dia(str(pedido.get("dia", ""))))
+            elif self.path == "/erp":
+                self._json(mudar_erp(str(pedido.get("id", "")), str(pedido.get("erp", ""))))
             elif self.path == "/rastreio":
                 self._json(mudar_rastreio(str(pedido.get("id", "")), str(pedido.get("rastreio", ""))))
             elif self.path == "/exportar":
