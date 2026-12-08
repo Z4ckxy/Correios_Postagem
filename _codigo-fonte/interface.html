@@ -107,6 +107,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 .tools select, .tools input { font: 14px var(--font-body); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .bulk[hidden] { display: none; }
+.bulk input { font: 13px var(--font-body); padding: 5px 10px; width: 220px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .scroll { overflow-x: auto; }
 table.totvs { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13px; font-variant-numeric: tabular-nums; }
 table.totvs th, table.totvs td { border: 1px solid var(--sheet-line); text-align: center; padding: 4px 5px; height: 34px; }
@@ -267,6 +268,8 @@ table.envio .selo { display: inline-block; color: #fff; font-weight: 600; font-s
         <select id="bulkStatus" class="st" aria-label="Status para os selecionados"></select>
         <button class="btn sm" type="button" id="bulkApply">Aplicar aos selecionados</button>
         <button class="btn ghost sm" type="button" id="bulkSync">Consultar nos Correios</button>
+        <input id="bulkVendedor" list="listaVendedores" placeholder="Vendedor" aria-label="Vendedor para os selecionados">
+        <button class="btn ghost sm" type="button" id="bulkVendedorApply">Pôr vendedor</button>
       </div>
       <div class="scroll">
         <table class="totvs">
@@ -301,6 +304,7 @@ table.envio .selo { display: inline-block; color: #fff; font-weight: 600; font-s
   <p class="small" id="envInfo" aria-live="polite"></p>
   <div id="envLista" class="scroll"></div>
 </dialog>
+<datalist id="listaVendedores"></datalist>
 <div id="toast" class="toast" hidden></div>
 
 <script>
@@ -442,6 +446,8 @@ function render() {
   const vend = {};
   envios.forEach(e => { vend[e.vendedor || "(sem vendedor)"] ||= { n: 0, p: 0 }; });
   noPeriodo().forEach(e => { const v = e.vendedor || "(sem vendedor)"; (vend[v] ||= { n: 0, p: 0 }); vend[v].n++; if (!e.status) vend[v].p++; });
+  $("listaVendedores").innerHTML = [...new Set(envios.map(e => e.vendedor).filter(Boolean))].sort()
+    .map(v => `<option value="${esc(v)}">`).join("");
   $("vScope").textContent = "· " + nomeEscopo();
   $("vendors").innerHTML = `<button type="button" class="chip" data-v="" aria-pressed="${!view.vendedor}">Todos</button>` +
     Object.entries(vend).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([v, c]) =>
@@ -494,7 +500,7 @@ function render() {
       <td class="chk"><input type="checkbox" data-chk="${esc(e.id)}"${marcados.has(e.id) ? " checked" : ""} aria-label="Selecionar ${esc(e.rastreio)}"></td>
       <td>${fmtBr(e.data)}</td><td data-id="${esc(e.id)}">${celulaErp(e)}</td>
       <td class="cli" data-id="${esc(e.id)}">${celulaCliente(e)}</td>
-      <td class="vend">${copiavel(e.vendedor)}</td>
+      <td class="vend" data-id="${esc(e.id)}">${celulaVendedor(e)}</td>
       <td class="mono" data-id="${esc(e.id)}">${celulaRastreio(e)}</td>
       <td><span class="st-wrap"><select class="st s-${tom(e.status)}" data-st="${esc(e.id)}" aria-label="Status de ${esc(e.rastreio)}">${opcoesStatus(e.status || "")}</select>${e.status ? `<button type="button" class="cp-ic" data-copy="${esc(e.status)}" title="Copiar status" aria-label="Copiar status">${ICONE_COPIAR}</button>` : ""}</span>
         ${e.ultimoEvento ? `<span class="ev" title="Consultado em ${esc(e.consultadoEm || "")}">${esc(e.ultimoEvento)}${e.ultimoEventoEm ? " · " + esc(fmtBr(e.ultimoEventoEm.slice(0, 10))) : ""}</span>` : ""}</td>
@@ -558,6 +564,35 @@ function editarCliente(td) {
 // a página dos Correios já abre com o código preenchido por ?objetos=; só falta o captcha
 const RASTREIO_OK = /^[A-Z]{2}\d{9}[A-Z]{2}$/;
 const URL_CORREIOS = "https://rastreamento.correios.com.br/app/index.php?objetos=";
+function celulaVendedor(e) {
+  if (!e.vendedor) return `<button type="button" class="falta" data-edit-vendedor>+ vendedor</button>`;
+  return `<span class="cli-row">${copiavel(e.vendedor)}<button type="button" class="cp-ic" data-edit-vendedor title="Editar vendedor" aria-label="Editar vendedor">✎</button></span>`;
+}
+function editarVendedor(td) {
+  if (td.querySelector("input")) return;
+  const e = envios.find(x => x.id === td.dataset.id); if (!e) return;
+  const inp = document.createElement("input");
+  inp.className = "cli-in"; inp.value = e.vendedor || ""; inp.setAttribute("list", "listaVendedores");
+  inp.placeholder = "Vendedor"; inp.setAttribute("aria-label", "Vendedor do rastreio " + e.rastreio);
+  td.innerHTML = ""; td.appendChild(inp); inp.focus(); inp.select();
+  let feito = false;
+  const fim = async salvar => {
+    if (feito) return; feito = true;
+    const nome = inp.value.trim().replace(/\s+/g, " ").toUpperCase();
+    if (!salvar || nome === (e.vendedor || "")) { td.innerHTML = celulaVendedor(e); return; }
+    if (!await salvarVendedor([e.id], nome)) td.innerHTML = celulaVendedor(e);
+  };
+  inp.addEventListener("keydown", k => { if (k.key === "Enter") fim(true); if (k.key === "Escape") fim(false); });
+  inp.addEventListener("blur", () => fim(true));
+}
+async function salvarVendedor(ids, vendedor) {
+  try {
+    const r = await postJson("/vendedor", { ids, vendedor });
+    await carregar();
+    toast(r.aviso || (ids.length > 1 ? `Vendedor salvo em ${ids.length} envios` : "Vendedor salvo na planilha"));
+    return true;
+  } catch (err) { toast(err.message); return false; }
+}
 function celulaErp(e) {
   if (!e.erp) return `<button type="button" class="falta" data-edit-erp>+ ERP</button>`;
   return `<span class="cli-row">${copiavel(e.erp)}<button type="button" class="cp-ic" data-edit-erp title="Editar ERP" aria-label="Editar ERP">✎</button></span>`;
@@ -933,6 +968,8 @@ $("rows").addEventListener("click", e => {
   if (cp) { copiar(cp); return; }
   const co = e.target.closest("[data-correios]");
   if (co) { abrirCorreios(co); return; }
+  const ve = e.target.closest("[data-edit-vendedor]");
+  if (ve) { editarVendedor(ve.closest("td[data-id]")); return; }
   const ep = e.target.closest("[data-edit-erp]");
   if (ep) { editarErp(ep.closest("td[data-id]")); return; }
   const er = e.target.closest("[data-edit-rastreio]");
@@ -947,6 +984,11 @@ $("chkAll").addEventListener("change", e => {
 $("bulkStatus").innerHTML = opcoesStatus("Entregue");
 $("bulkApply").addEventListener("click", async () => { await salvarStatus([...marcados], $("bulkStatus").value); marcados.clear(); render(); });
 $("bulkSync").addEventListener("click", () => sincronizar([...marcados]));
+$("bulkVendedorApply").addEventListener("click", async () => {
+  const nome = $("bulkVendedor").value.trim().replace(/\s+/g, " ").toUpperCase();
+  if (!nome) { toast("Escreva ou escolha o vendedor."); $("bulkVendedor").focus(); return; }
+  if (await salvarVendedor([...marcados], nome)) { $("bulkVendedor").value = ""; marcados.clear(); render(); }
+});
 $("cSync").addEventListener("click", () => sincronizar());
 $("cParar").addEventListener("click", () => postJson("/correios/parar", {}).then(() => toast("Parando depois do rastreio atual…")).catch(err => toast(err.message)));
 $("cConfig").addEventListener("click", () => postJson("/abrir", { config: true }).then(() => toast("Depois de salvar o arquivo, clique em qualquer lugar desta tela para atualizar.")).catch(err => toast(err.message)));

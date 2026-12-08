@@ -529,7 +529,7 @@ def importar(nome, conteudo):
                     if outro:
                         dias.add(outro["data"])
                         _completar(fisico, outro)
-                fisico.update(erp=e["erp"], id=id_, vendedor=e["vendedor"] or fisico.get("vendedor", ""))
+                fisico.update(erp=e["erp"], id=id_, vendedor=fisico.get("vendedor") or e["vendedor"])
                 codigo = e.get("codCliente")
                 if codigo:
                     fisico["codCliente"] = codigo
@@ -719,6 +719,24 @@ def mudar_cliente(id_, nome):
         _, abertos = regravar_dias(hist, dias)
     aviso = "Cliente salvo, mas a planilha do dia esta aberta no Excel." if abertos else None
     return {"ok": True, "outros": outros, "aviso": aviso}
+
+
+def mudar_vendedor(ids, nome):
+    """Poe, troca ou tira (nome vazio) o vendedor de um ou varios envios."""
+    nome = g.normalizar_vendedor(nome)
+    with travar():
+        hist = carregar()
+        dias = set()
+        for i in ids:
+            if i in hist:
+                hist[i]["vendedor"] = nome
+                dias.add(hist[i]["data"])
+        if not dias:
+            raise ValueError("Envio nao encontrado.")
+        gravar(hist)
+        _, abertos = regravar_dias(hist, dias)
+    aviso = "Vendedor salvo, mas a planilha do dia esta aberta no Excel." if abertos else None
+    return {"ok": True, "aviso": aviso}
 
 
 def mudar_erp(id_, novo):
@@ -1033,6 +1051,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(remover_repetido(str(pedido.get("id", ""))))
             elif self.path == "/refazer":
                 self._json(refazer_dia(str(pedido.get("dia", ""))))
+            elif self.path == "/vendedor":
+                self._json(mudar_vendedor(pedido.get("ids", []), str(pedido.get("vendedor", ""))))
             elif self.path == "/erp":
                 self._json(mudar_erp(str(pedido.get("id", "")), str(pedido.get("erp", ""))))
             elif self.path == "/rastreio":

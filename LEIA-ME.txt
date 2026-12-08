@@ -38,7 +38,8 @@ USO DO DIA A DIA
 4. Na tabela da tela:
    - escolha o STATUS de cada envio (ou marque varios e aplique de uma vez);
    - clique no ERP, cliente ou vendedor para COPIAR;
-   - no lapis ao lado do cliente voce edita o nome; no do ERP e no do rastreio, os numeros;
+   - no lapis ao lado do cliente voce edita o nome; no do ERP e no do rastreio, os numeros; no do vendedor, o nome
+     (para varios de uma vez, marque as linhas e use "Por vendedor");
    - clique no codigo de rastreio para abrir a pagina dos Correios com ele preenchido;
    - na coluna ENVIADO escolha Site ou Fisico (o que vem das planilhas entra como Site).
 5. Bolinhas nos dias: verde = finalizados, amarelo = em aberto.
